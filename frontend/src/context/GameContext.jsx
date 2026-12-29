@@ -3,6 +3,7 @@ import axios from 'axios';
 import { soundManager } from '../game/sound';
 import { useData } from './DataProvider';
 import { mergeProgress } from '../utils/progress';
+import { detectDefaultQuality } from '../game/render/sceneConfig';
 
 const STORAGE_KEY = 'first_puff_save';
 
@@ -12,7 +13,8 @@ const defaultState = {
   bestTimes: {},
   settings: {
     sound: true,
-    vibration: true
+    vibration: true,
+    graphicsQuality: detectDefaultQuality()
   }
 };
 
@@ -40,7 +42,10 @@ export default function GameProvider({ children }) {
           bestTimes: parsed.bestTimes || {},
           settings: {
             sound: parsed.settings?.sound ?? true,
-            vibration: parsed.settings?.vibration ?? true
+            vibration: parsed.settings?.vibration ?? true,
+            graphicsQuality: parsed.settings?.graphicsQuality === 'low' || parsed.settings?.graphicsQuality === 'high'
+              ? parsed.settings.graphicsQuality
+              : detectDefaultQuality()
           }
         };
       }
@@ -191,6 +196,7 @@ export default function GameProvider({ children }) {
       settings: {
         sound: true,
         vibration: true,
+        graphicsQuality: detectDefaultQuality(),
       },
     };
     setGameState(cleanState);

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Volume2, VolumeX, Smartphone, RotateCcw, Info } from 'lucide-react';
+import { ArrowLeft, Volume2, VolumeX, Smartphone, RotateCcw, Info, Sparkles } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { soundManager } from '../game/sound';
 import AnimalAvatar from '../component/AnimalAvatar';
@@ -23,6 +23,12 @@ export default function Settings() {
   const toggleVibration = () => {
     soundManager.playClick();
     updateSettings({ vibration: !settings.vibration });
+  };
+
+  const setGraphicsQuality = (quality) => {
+    if (settings.graphicsQuality === quality) return;
+    soundManager.playClick();
+    updateSettings({ graphicsQuality: quality });
   };
 
   const handleReset = () => {
@@ -105,6 +111,48 @@ export default function Settings() {
               }`}
             />
           </button>
+        </div>
+
+        {/* Graphics Quality Toggle */}
+        <div className="bg-slate-800/70 rounded-2xl p-4 border border-white/10 flex items-center justify-between shadow-md">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center">
+              <Sparkles size={22} />
+            </div>
+            <div>
+              <p className="font-extrabold text-sm text-white">Graphics Quality</p>
+              <p className="text-xs text-slate-400">
+                {settings.graphicsQuality === 'low'
+                  ? 'Performance mode (60 FPS safe)'
+                  : 'Reflections, bloom & volumetric light'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center bg-slate-900/90 rounded-xl p-1 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setGraphicsQuality('low')}
+              className={`px-3 py-1 rounded-lg text-xs font-black uppercase transition-colors ${
+                settings.graphicsQuality === 'low'
+                  ? 'bg-sky-500 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Low
+            </button>
+            <button
+              type="button"
+              onClick={() => setGraphicsQuality('high')}
+              className={`px-3 py-1 rounded-lg text-xs font-black uppercase transition-colors ${
+                settings.graphicsQuality !== 'low'
+                  ? 'bg-amber-400 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              High
+            </button>
+          </div>
         </div>
 
         {/* Reset Progress Section */}

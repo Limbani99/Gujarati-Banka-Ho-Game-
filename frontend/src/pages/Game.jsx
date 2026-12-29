@@ -7,6 +7,7 @@ import { soundManager } from '../game/sound';
 import { createRaftState, updatePhysics, applyPuffImpulse, ParticleSystem } from '../game/physics';
 import { resolveCollisions, checkFinish } from '../game/collision';
 import { renderGame } from '../game/gameLoop';
+import { RiverSceneRenderer } from '../game/render/RiverSceneRenderer';
 import HUD from '../component/HUD';
 import HintBanner from '../component/HintBanner';
 import CrewButton from '../component/CrewButton';
@@ -15,13 +16,16 @@ import StarRating from '../component/StarRating';
 export default function Game() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { completeLevel } = useGame();
+  const { completeLevel, settings, updateSettings } = useGame();
+  const graphicsQuality = settings?.graphicsQuality === 'low' ? 'low' : 'high';
 
   const levelId = Number(id) || 1;
   const currentLevel = LEVELS.find((lvl) => lvl.id === levelId) || LEVELS[0];
 
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
+  const rendererRef = useRef(null);
+  const [useFallback2D, setUseFallback2D] = useState(false);
 
   const [isPaused, setIsPaused] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
@@ -92,11 +96,52 @@ export default function Game() {
     particlesRef.current.spawnRipple(raft.x, raft.y, raft.radius);
   };
 
+  // Initialize Three.js WebGL renderer once (auto-falls back to Canvas 2D if unavailable)
+  useEffect(() => {
+    if (useFallback2D) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let renderer = null;
+    try {
+      renderer = new RiverSceneRenderer(canvas, graphicsQuality);
+      rendererRef.current = renderer;
+      renderer.loadLevel(worldRef.current);
+      if (containerRef.current) {
+        renderer.resize(
+          containerRef.current.clientWidth || 360,
+          containerRef.current.clientHeight || 740
+        );
+      }
+    } catch (err) {
+      console.warn('WebGL renderer unavailable, falling back to Canvas 2D:', err);
+      rendererRef.current = null;
+      queueMicrotask(() => setUseFallback2D(true));
+      return;
+    }
+
+    return () => {
+      if (rendererRef.current === renderer) {
+        rendererRef.current = null;
+      }
+      renderer.dispose();
+    };
+    // Intentionally mounted once per renderer mode; quality switches go through setQuality()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useFallback2D]);
+
+  // Apply live graphics quality changes without recreating WebGL context
+  useEffect(() => {
+    if (rendererRef.current) {
+      rendererRef.current.setQuality(graphicsQuality, worldRef.current);
+    }
+  }, [graphicsQuality]);
+
   // Main 60fps Game Loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = useFallback2D ? canvas.getContext('2d') : null;
     const physicsStep = 1 / 60;
     let physicsAccumulator = 0;
 
@@ -184,18 +229,29 @@ export default function Game() {
       const maxCamY = Math.max(0, world.height - canvasHeight + 40);
       cameraYRef.current = Math.max(minCamY, Math.min(maxCamY, cameraYRef.current));
 
-      // Render frame
-      renderGame(
-        ctx,
-        canvasWidth,
-        canvasHeight,
-        world,
-        raft,
-        particles,
-        cameraYRef.current,
-        currentLevel.crewUnlocked,
-        shakeRef.current
-      );
+      // Render frame (WebGL 3D scene with automatic Canvas 2D fallback)
+      if (rendererRef.current) {
+        rendererRef.current.render(
+          world,
+          raft,
+          particles,
+          cameraYRef.current,
+          shakeRef.current,
+          dt
+        );
+      } else if (ctx) {
+        renderGame(
+          ctx,
+          canvasWidth,
+          canvasHeight,
+          world,
+          raft,
+          particles,
+          cameraYRef.current,
+          currentLevel.crewUnlocked,
+          shakeRef.current
+        );
+      }
 
       animFrameRef.current = requestAnimationFrame(loop);
     };
@@ -205,7 +261,7 @@ export default function Game() {
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     };
-  }, [currentLevel, isPaused, isCompleted, completeLevel]);
+  }, [currentLevel, isPaused, isCompleted, completeLevel, useFallback2D]);
 
   // Adjust canvas size to fit container dynamically
   useEffect(() => {
@@ -213,17 +269,21 @@ export default function Game() {
       if (containerRef.current && canvasRef.current) {
         const width = containerRef.current.clientWidth || 360;
         const height = containerRef.current.clientHeight || 740;
-        const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
-        canvasRef.current.width = Math.round(width * pixelRatio);
-        canvasRef.current.height = Math.round(height * pixelRatio);
-        canvasRef.current.getContext('2d').setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        if (rendererRef.current) {
+          rendererRef.current.resize(width, height);
+        } else if (useFallback2D) {
+          const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+          canvasRef.current.width = Math.round(width * pixelRatio);
+          canvasRef.current.height = Math.round(height * pixelRatio);
+          canvasRef.current.getContext('2d').setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        }
       }
     };
 
     updateSize();
     window.addEventListener('resize', updateSize);
     return () => window.removeEventListener('resize', updateSize);
-  }, []);
+  }, [useFallback2D]);
 
   const handlePause = () => {
     if (isGameOver || isCompleted) return;
@@ -296,8 +356,9 @@ export default function Game() {
       {/* Hint Banner (slides in for 3.5s at start) */}
       <HintBanner hint={currentLevel.hint} />
 
-      {/* Game Canvas Viewport */}
+      {/* Game Canvas Viewport (separate keyed element ensures clean context swap on 2D fallback) */}
       <canvas
+        key={useFallback2D ? 'canvas2d' : 'webgl'}
         ref={canvasRef}
         className="w-full h-full flex-1 touch-none block"
       />
@@ -404,6 +465,46 @@ export default function Game() {
             <h2 className="text-2xl font-black text-amber-300 uppercase tracking-wider">
               Game Paused
             </h2>
+
+            {!useFallback2D && (
+              <div className="w-full flex items-center justify-between px-3 py-2 rounded-2xl bg-slate-900/70 border border-white/10">
+                <span className="text-xs font-extrabold uppercase text-sky-200">Graphics</span>
+                <div className="flex items-center bg-slate-950/80 rounded-xl p-0.5 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (graphicsQuality !== 'low') {
+                        soundManager.playClick();
+                        updateSettings({ graphicsQuality: 'low' });
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-black uppercase transition-colors ${
+                      graphicsQuality === 'low'
+                        ? 'bg-sky-500 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Low
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (graphicsQuality !== 'high') {
+                        soundManager.playClick();
+                        updateSettings({ graphicsQuality: 'high' });
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-black uppercase transition-colors ${
+                      graphicsQuality === 'high'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    High
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="w-full flex flex-col gap-3 mt-2">
               <button

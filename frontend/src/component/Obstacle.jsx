@@ -1,4 +1,4 @@
-import React from 'react';
+
 
 export default function Obstacle({ type = 'rock' }) {
   if (type === 'rock') {
